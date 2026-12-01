@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>ETTA Macallum Parent Portal</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#fff;--fg:#111;--card:#f6f6f3;--bd:#ddd;--y:#FFD600;--mut:#555}
+@media (prefers-color-scheme:dark){:root{--bg:#111;--fg:#f4f4f4;--card:#1c1c1c;--bd:#333;--mut:#bbb}}
+*{box-sizing:border-box}body{margin:0 auto;background:var(--bg);color:var(--fg);font:16px/1.5 system-ui,Arial,sans-serif;max-width:640px;padding:0 14px 40px}
+header{margin:0 -14px;padding:calc(10px + env(safe-area-inset-top,0px)) 14px 10px;border-bottom:5px solid #111}
+header{display:flex;align-items:center;gap:12px;background:#F8DE6E;color:#111}header img{border-radius:8px;height:57px;width:auto}header h1{margin:0;font-size:19px}nav{display:flex;gap:6px;overflow-x:auto;padding:10px 0}nav button{flex:0 0 auto}
+button,select,input{font:inherit;padding:11px 14px;border-radius:10px;border:2px solid var(--fg);background:var(--bg);color:var(--fg);min-height:44px}
+button.p{background:var(--y);color:#111;font-weight:700}button.on{background:#111;color:#fff}input,select{width:100%;margin:4px 0}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:14px;margin:12px 0}.tag{display:inline-block;border:1px solid var(--fg);border-radius:20px;padding:1px 10px;font-size:13px;margin-right:4px}
+.mut{color:var(--mut);font-size:14px}.err{border-left:5px solid #c00;padding-left:10px}table{width:100%;border-collapse:collapse}td{border-bottom:1px solid var(--bd);padding:6px 4px}a{color:inherit;font-weight:700}
+</style></head><body>
+<header><img src="logo.jpg" alt="ETTA" width="64" height="57"><h1>ETTA Macallum Parent Portal</h1></header>
+<div id="net" class="card err" hidden>Connection lost. Showing the last saved view. Bookings cannot be made until you are back online.</div>
+<nav id="nav"></nav><main id="main"><p>Loading…</p></main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.58.0/dist/umd/supabase.js"></script>
+<script>
+// ====== PASTE YOUR TWO SUPABASE VALUES HERE (Settings > API Keys: publishable key) ======
+const SUPABASE_URL='sb_publishable_qXgwDZEDnVFU3hMPZFlYfg_5js3cNMY', SUPABASE_ANON_KEY='https://zwcdwfzadjqnspetispn.supabase.co/rest/v1/';
+// ==========================================================================
+let sb;const KL='Asia/Kuala_Lumpur';try{sb=supabase.createClient(SUPABASE_URL,SUPABASE_ANON_KEY)}catch(e){document.getElementById('main').innerHTML='<div class="card err">Setup problem: the Supabase URL or key in index.html is missing or wrong. ('+e.message+')</div>'}
+const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const when=(t,o)=>new Date(t).toLocaleString('en-GB',{timeZone:KL,hour12:true,...o});
+const day=t=>when(t,{weekday:'long',day:'numeric',month:'long'}),hm=t=>when(t,{hour:'numeric',minute:'2-digit'}).toUpperCase();
+const rm=s=>'RM'+(s/100).toFixed(s%100?2:0);
+const deadline=d=>{const x=new Date(d+'T00:00:00Z');return new Date(Date.UTC(x.getUTCFullYear(),x.getUTCMonth()+2,0)).toISOString().slice(0,10)};
+let me=null,role='parent',tab='classes',S=[],L=[],K=[],B=[],PEND=[],busy=false;
+const fail=e=>alert((e&&e.message)||'Something went wrong. Please try again. It was NOT saved.');
+async function start(){
+ const{data:{session}}=await sb.auth.getSession();
+ if(!session){return login()}
+ me=session.user;const{data:p}=await sb.from('profiles').select('role').eq('id',me.id).single();role=p?.role||'parent';
+ await load();setInterval(load,5000);// refresh every 5 seconds
+ sb.channel('live').on('postgres_changes',{event:'*',schema:'public'},load).subscribe(s=>{$('#net').hidden=!(s==='CLOSED'||s==='CHANNEL_ERROR')});
+ addEventListener('offline',()=>$('#net').hidden=false);addEventListener('online',()=>{$('#net').hidden=true;load()})}
+function login(){$('#nav').innerHTML='';$('#main').innerHTML=`<h2>Sign in</h2><div class="card" id="lg"><label>Your email<input id="em" type="email" autocomplete="email"></label><button class="p" id="go">Send me a code</button><p class="mut">We email you a 6-digit code. No password needed.</p></div>
+<h2>Contact</h2><div class="card">Coach Ng: <a href="tel:0138133295">013-813 3295</a> · <a href="https://wa.me/60138133295">WhatsApp</a><br>Coach Wang (Chinese only): <a href="tel:0138343295">013-834 3295</a> · <a href="https://wa.me/60138343295">WhatsApp</a></div>`;
+ $('#go').onclick=async()=>{const email=$('#em').value.trim();if(!email)return;const{error}=await sb.auth.signInWithOtp({email});if(error)return fail(error);
+  $('#lg').innerHTML=`<p>Code sent to ${esc(email)}.</p><input id="cd" inputmode="numeric" placeholder="6-digit code"><button class="p" id="vf">Sign in</button>`;
+  $('#vf').onclick=async()=>{const{error}=await sb.auth.verifyOtp({email,token:$('#cd').value.trim(),type:'email'});error?fail(error):location.reload()}}}
+async function load(){if(!me||busy)return;try{
+ const from=new Date(Date.now()-864e5).toISOString();
+ const[s,l,k,b]=await Promise.all([sb.from('sessions').select('*').gte('starts_at',from).order('starts_at').limit(60),sb.from('class_list').select('*'),
+  sb.from('guardians').select('students(id,name,alias,approved)').eq('user_id',me.id),sb.from('bookings').select('*,sessions(grp,starts_at,minutes),students(alias)').order('created_at',{ascending:false}).limit(80)]);
+ if(s.error)throw s.error;S=s.data;L=l.data||[];K=(k.data||[]).map(x=>x.students).filter(Boolean);B=b.data||[];
+ if(role==='admin'){const p=await sb.from('students').select('*').eq('approved',false);PEND=p.data||[]}
+ $('#net').hidden=true;render()}catch(e){$('#net').hidden=false}}
+function render(){const T=[['classes','Classes'],['mine','My bookings'],['kids','My children'],['fees','Fees'],['info','Policies & contacts']];if(role!=='parent')T.push(['staff','Staff']);
+ $('#nav').innerHTML=T.map(([k,l])=>`<button class="${tab===k?'on':''}" data-t="${k}">${l}</button>`).join('')+'<button id="so">Sign out</button>';
+ document.querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{tab=b.dataset.t;render()});$('#so').onclick=async()=>{await sb.auth.signOut();location.reload()};
+ ({classes:vClasses,mine:vMine,kids:vKids,fees:vFees,info:vInfo,staff:vStaff})[tab]($('#main'))}
+function vClasses(m){const ap=K.filter(k=>k.approved);let h='<h2>Group classes</h2><p class="mut">Booking means you plan to attend. Only the coach confirms actual attendance.</p>';
+ if(!K.length)h+='<div class="card">Add your child under “My children” first.</div>';else if(!ap.length)h+='<div class="card">Your child is waiting for the centre to approve the account.</div>';
+ if(!S.length)h+='<div class="card">No classes published yet.</div>';
+ S.forEach(c=>{const li=L.filter(x=>x.session_id===c.id),cf=li.filter(x=>x.status==='Confirmed'),wl=li.filter(x=>x.status==='Waitlisted'),left=c.capacity==null?null:c.capacity-cf.length;
+  const lg=c.grp==='Elite'&&c.minutes===150;
+  h+=`<div class="card"><b>${day(c.starts_at)}</b><br>${c.grp} Group · ${hm(c.starts_at)} · ${c.minutes/60} hours<br>${lg?'<span class="tag">Longer class: extra RM5 charge if attended</span><br>':''}
+  <span class="tag">${c.closed?'Closed':left===null?'Bookings not open yet':left>0?left+' places left of '+c.capacity:'Full: waitlist available'}</span>
+  <p class="mut"><b>Booked students:</b> ${cf.map(x=>esc(x.alias)).join(', ')||'none yet'}${wl.length?'<br><b>Waitlist:</b> '+wl.map(x=>esc(x.alias)).join(', '):''}</p>`;
+  if(ap.length&&!c.closed&&left!==null)h+=`<select id="k_${c.id}">${ap.map(k=>`<option value="${k.id}">${esc(k.name)}</option>`).join('')}</select><button class="p" data-bk="${c.id}">${left>0?'Book this class':'Join waitlist'}</button>`;h+='</div>'});
+ m.innerHTML=h;m.querySelectorAll('[data-bk]').forEach(b=>b.onclick=async()=>{b.disabled=true;busy=true;
+  const{data,error}=await sb.rpc('book_class',{p_session:b.dataset.bk,p_student:$('#k_'+b.dataset.bk).value});busy=false;
+  if(error)fail(error);else alert(data==='Confirmed'?'Booked. You are planning to attend.':data==='Waitlisted'?'Class is full. You are on the waitlist. This uses no lesson and no charge.':'Already booked.');await load()})}
+function vMine(m){m.innerHTML='<h2>My bookings</h2>'+(B.filter(b=>K.some(k=>k.alias===b.students?.alias)).map(b=>`<div class="card"><b>${day(b.sessions.starts_at)}</b> · ${hm(b.sessions.starts_at)}<br>${b.sessions.grp} · ${esc(b.students.alias)}<br><span class="tag">${b.status}</span><span class="tag">Attendance: ${b.attendance}</span>
+ ${b.status!=='Cancelled'?`<br><button data-c="${b.id}">Cancel / report absence</button>`:''}</div>`).join('')||'<p>No bookings yet.</p>')+
+ `<h2>Replacement deadline</h2><div class="card"><p class="mut">Missed classes must be replaced within the same calendar month or the following calendar month.</p><input type="date" id="md"><p id="dl"></p></div>`;
+ $('#md').onchange=e=>{const v=e.target.value;$('#dl').innerHTML=v?`Replacement class must be on or before <b>${day(deadline(v)+'T12:00:00+08:00')} ${deadline(v).slice(0,4)}</b>.`:''};
+ m.querySelectorAll('[data-c]').forEach(b=>b.onclick=async()=>{if(!confirm('Cancel this booking? Missed paid classes are reviewed for replacement.'))return;const{error}=await sb.rpc('cancel_booking',{p_id:b.dataset.c});error?fail(error):load()})}
+function vKids(m){m.innerHTML=`<h2>My children</h2>${K.map(k=>`<div class="card"><b>${esc(k.name)}</b> <span class="tag">${k.approved?'Approved':'Waiting for approval'}</span><br><span class="mut">Shown to other parents as: ${esc(k.alias)}</span></div>`).join('')}
+ <div class="card"><label>Child's full name<input id="kn"></label><label>Name shown to other parents (alias, e.g. first name + initial)<input id="ka"></label><button class="p" id="ks">Add child</button></div>`;
+ $('#ks').onclick=async()=>{const{error}=await sb.rpc('add_child',{p_name:$('#kn').value,p_alias:$('#ka').value});error?fail(error):load()}}
+function vFees(m){m.innerHTML=`<h2>Fees (for reference)</h2><div class="card"><b>Elite Group (monthly)</b><table><tr><td>4 sessions</td><td>RM140</td></tr><tr><td>8 sessions</td><td>RM260</td></tr><tr><td>12 sessions</td><td>RM360</td></tr><tr><td>Unlimited</td><td>RM620</td></tr></table>
+ <p class="mut">Every attended 2.5-hour class adds an extra RM5 charge (not for Unlimited). Single session: RM35 (2 hours) or RM40 total (2.5 hours).</p></div>
+ <div class="card"><b>Beginner Group</b><table><tr><td>Once a week</td><td>RM140</td></tr><tr><td>Twice a week</td><td>RM240</td></tr><tr><td>Unlimited</td><td>RM300</td></tr></table></div>
+ <div class="card"><b>Personal training (90 minutes, one-to-one)</b><table><tr><td>Coach Ng</td><td>RM150</td></tr><tr><td>Coach Wang (Chinese only)</td><td>RM160</td></tr><tr><td>Coach Marcus</td><td>RM150</td></tr><tr><td>Coach Ong</td><td>RM150</td></tr></table><p class="mut">Shared lessons and packages: Price to be confirmed. Please enquire by WhatsApp.</p></div>`}
+function vInfo(m){m.innerHTML=`<h2>Policies</h2><div class="card"><b>Replacements</b><br>Missed classes must be replaced within the same calendar month or the following calendar month. Please tell your coach before an absence.</div>
+ <h2>Contact</h2><div class="card">Coach Ng: <a href="tel:0138133295">013-813 3295</a> · <a href="https://wa.me/60138133295">WhatsApp</a><br>Coach Wang (Chinese only): <a href="tel:0138343295">013-834 3295</a> · <a href="https://wa.me/60138343295">WhatsApp</a></div>`}
+function vStaff(m){let h='<h2>Staff</h2>';
+ if(role==='admin'){h+=`<div class="card"><button class="p" id="gen">Create classes for next 4 weeks</button><p class="mut">New classes stay closed until you set a capacity.</p></div>`;
+  if(PEND.length)h+='<h3>Children waiting for approval</h3>'+PEND.map(s=>`<div class="card">${esc(s.name)} (shown as ${esc(s.alias)})<br><button class="p" data-ap="${s.id}">Approve</button></div>`).join('')}
+ S.forEach(c=>{const bs=B.filter(b=>b.session_id===c.id&&b.status!=='Cancelled');
+  h+=`<div class="card"><b>${day(c.starts_at)}</b> ${hm(c.starts_at)} · ${c.grp}<br>Capacity: ${c.capacity??'not set'}${c.closed?' (closed)':''}<br>`+(role==='admin'?`<button data-cap="${c.id}">Set capacity</button><button data-cl="${c.id}" data-v="${!c.closed}">${c.closed?'Reopen':'Close bookings'}</button><br>`:'')+
+  bs.map(b=>`<br>${esc(b.students?.alias)} (${b.status}) <span class="tag">${b.attendance}</span> <button data-at="${b.id}|Present">Present</button><button data-at="${b.id}|Absent">Absent</button>`).join('')+'</div>'});
+ m.innerHTML=h;
+ $('#gen')&&($('#gen').onclick=async()=>{const{data,error}=await sb.rpc('generate_sessions',{p_weeks:4});error?fail(error):(alert(data+' classes created'),load())});
+ m.querySelectorAll('[data-ap]').forEach(b=>b.onclick=async()=>{const{error}=await sb.from('students').update({approved:true}).eq('id',b.dataset.ap);error?fail(error):load()});
+ m.querySelectorAll('[data-cap]').forEach(b=>b.onclick=async()=>{const n=parseInt(prompt('Capacity (number of students)?'));if(n>0){const{error}=await sb.from('sessions').update({capacity:n}).eq('id',b.dataset.cap);error?fail(error):load()}});
+ m.querySelectorAll('[data-cl]').forEach(b=>b.onclick=async()=>{const{error}=await sb.from('sessions').update({closed:b.dataset.v==='true'}).eq('id',b.dataset.cl);error?fail(error):load()});
+ m.querySelectorAll('[data-at]').forEach(b=>b.onclick=async()=>{const[id,v]=b.dataset.at.split('|');const{error}=await sb.rpc('mark_attendance',{p_id:id,p_att:v});error?fail(error):load()})}
+start().catch(e=>{$('#main').innerHTML='<div class="card err">Could not start: '+esc(e.message)+'</div>'});
+</script></body></html>
